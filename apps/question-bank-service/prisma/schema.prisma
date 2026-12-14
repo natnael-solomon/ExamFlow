@@ -1,0 +1,49 @@
+
+generator client {
+  provider = "prisma-client-js"
+  // Per-service generated client. The default node_modules output is shared by pnpm,
+  // so each service keeps its own client at apps/<service>/generated/prisma.
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum QuestionType {
+  MCQ_SINGLE
+  MCQ_MULTI
+  TRUE_FALSE
+  NUMERIC
+}
+
+model Question {
+  id            String           @id @default(uuid())
+  type          QuestionType
+  body          String
+  marks         Float
+  tolerance     Float?
+  numericAnswer Float?
+  tags          String[]         @default([])
+  version       Int              @default(1)
+  createdById   String
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  options       QuestionOption[]
+
+  @@index([type])
+  @@map("question")
+}
+
+model QuestionOption {
+  id         String   @id @default(uuid())
+  questionId String
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  text       String
+  isCorrect  Boolean  @default(false)
+  order      Int
+
+  @@unique([questionId, order])
+  @@map("question_option")
+}
