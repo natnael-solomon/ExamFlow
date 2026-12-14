@@ -1,0 +1,19 @@
+
+{
+  "name": "p12-exam-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "P12 - Online Exam and Auto-Grading System (SWEG5107 Software Component Design)",
+  "packageManager": "pnpm@12.3.4",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r --if-present build",
+    "test": "pnpm -r --if-present test",
+    "dev:infra": "docker compose up -d postgres rabbitmq mailpit",
+    "compose:up": "docker compose up --build",
+    "compose:down": "docker compose down -v",
+    "seed": "node scripts/seed.mjs"
+  }
+}

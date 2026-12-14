@@ -1,0 +1,377 @@
+
+openapi: 3.1.0
+info:
+  title: Exam Taking Service
+  version: 0.1.0
+  description: |
+    Owns attempts, answers, autosave and the server-authoritative deadline.
+    deadlineAt = min(startedAt + exam.duration, exam.windowEnd). The client countdown is display only.
+    Autosave is an idempotent PUT per (attempt, question): the highest savedSeq wins.
+    Submitting (or being auto-submitted at deadlineAt) emits `attempt.submitted`.
+servers:
+  - url: /
+tags:
+  - name: attempts
+paths:
+  /api/attempts:
+    post:
+      operationId: startAttempt
+      tags: [attempts]
+      summary: Start (or resume) the student's single attempt for a published exam
+      description: If an IN_PROGRESS attempt already exists for this student and exam it is returned unchanged, so refreshing or reopening the exam resumes the same attempt.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartAttemptRequest'
+      responses:
+        '201':
+          description: Attempt started or resumed, with the exam paper (no answer keys)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttemptDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The attempt was already submitted, the exam is not published, or the exam window is not open
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/attempts/mine:
+    get:
+      operationId: listMyAttempts
+      tags: [attempts]
+      summary: List the current student's attempts (newest first)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Attempt summaries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AttemptSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/attempts/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getAttempt
+      tags: [attempts]
+      summary: Get an attempt (owning student or any instructor)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Attempt state with saved answers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttemptDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/attempts/{id}/answers/{questionId}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: questionId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: saveAnswer
+      tags: [attempts]
+      summary: Idempotent autosave of one answer (highest savedSeq wins)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveAnswerRequest'
+      responses:
+        '200':
+          description: Answer stored
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveAnswerAck'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Attempt is not in progress or the deadline plus grace period has passed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/attempts/{id}/submit:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: submitAttempt
+      tags: [attempts]
+      summary: Submit the attempt (idempotent) and emit attempt.submitted
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitAttemptRequest'
+      responses:
+        '200':
+          description: Attempt submitted (same acknowledgement on repeated calls)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmitAck'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    BadRequest:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Missing or invalid access token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Role is not allowed to perform this operation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [statusCode, message, error]
+      properties:
+        statusCode:
+          type: integer
+        message:
+          type: string
+        error:
+          type: string
+    AttemptStatus:
+      type: string
+      enum: [IN_PROGRESS, SUBMITTED]
+    StartAttemptRequest:
+      type: object
+      required: [examId]
+      properties:
+        examId:
+          type: string
+          format: uuid
+    AnswerValue:
+      oneOf:
+        - type: string
+        - type: number
+        - type: boolean
+        - type: array
+          items:
+            type: string
+        - type: 'null'
+    SaveAnswerRequest:
+      type: object
+      required: [response, savedSeq]
+      properties:
+        response:
+          $ref: '#/components/schemas/AnswerValue'
+        savedSeq:
+          type: integer
+          minimum: 1
+          description: Client sequence number; server keeps the highest
+    SaveAnswerAck:
+      type: object
+      required: [questionId, savedSeq, savedAt]
+      properties:
+        questionId:
+          type: string
+          format: uuid
+        savedSeq:
+          type: integer
+        savedAt:
+          type: string
+          format: date-time
+    SubmitAttemptRequest:
+      type: object
+      properties:
+        autoSubmitted:
+          type: boolean
+          default: false
+    SubmitAck:
+      type: object
+      required: [attemptId, status, submittedAt]
+      properties:
+        attemptId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/AttemptStatus'
+        submittedAt:
+          type: string
+          format: date-time
+    ExamPaperOption:
+      type: object
+      required: [id, text]
+      properties:
+        id:
+          type: string
+          format: uuid
+        text:
+          type: string
+    ExamPaperQuestion:
+      type: object
+      required: [questionId, type, body, marks, options]
+      description: Never contains isCorrect or the numeric answer.
+      properties:
+        questionId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [MCQ_SINGLE, MCQ_MULTI, TRUE_FALSE, NUMERIC]
+        body:
+          type: string
+        marks:
+          type: number
+        tolerance:
+          type: [number, 'null']
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExamPaperOption'
+    SavedAnswer:
+      type: object
+      required: [questionId, response, savedSeq, savedAt]
+      properties:
+        questionId:
+          type: string
+          format: uuid
+        response:
+          $ref: '#/components/schemas/AnswerValue'
+        savedSeq:
+          type: integer
+        savedAt:
+          type: string
+          format: date-time
+    AttemptSummary:
+      type: object
+      required: [id, examId, examVersion, status, startedAt, deadlineAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        examId:
+          type: string
+          format: uuid
+        examVersion:
+          type: integer
+        status:
+          $ref: '#/components/schemas/AttemptStatus'
+        startedAt:
+          type: string
+          format: date-time
+        deadlineAt:
+          type: string
+          format: date-time
+        submittedAt:
+          type: [string, 'null']
+          format: date-time
+    AttemptDetail:
+      type: object
+      required: [id, examId, examVersion, studentId, startedAt, deadlineAt, status, questions, answers]
+      properties:
+        id:
+          type: string
+          format: uuid
+        examId:
+          type: string
+          format: uuid
+        examVersion:
+          type: integer
+        studentId:
+          type: string
+          format: uuid
+        startedAt:
+          type: string
+          format: date-time
+        deadlineAt:
+          type: string
+          format: date-time
+        submittedAt:
+          type: [string, 'null']
+          format: date-time
+        status:
+          $ref: '#/components/schemas/AttemptStatus'
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExamPaperQuestion'
+        answers:
+          type: array
+          items:
+            $ref: '#/components/schemas/SavedAnswer'

@@ -1,0 +1,244 @@
+
+asyncapi: '2.6.0'
+info:
+  title: P12 Exam Platform Events
+  version: 0.1.0
+  description: |
+    Event contract for the exam platform. All events are published to the `exam.events` topic exchange
+    with the routing key equal to the event name. Delivery is at-least-once: every consumer deduplicates
+    on `eventId` (processed_event table) and handlers are idempotent.
+defaultContentType: application/json
+servers:
+  local-rabbitmq:
+    url: amqp://exam:exam_local_password@rabbitmq:5672
+    protocol: amqp
+    description: Local RabbitMQ from docker-compose (management UI http://localhost:15672)
+channels:
+  exam.scheduled:
+    description: |
+      Published by exam-scheduler-service when an instructor publishes an exam (routing key `exam.scheduled`).
+      Consumed by notification-service (e-mail all student accounts) and report-service (exam projection).
+    publish:
+      operationId: publishExamScheduled
+      summary: exam-scheduler-service publishes exam.scheduled
+      message:
+        $ref: '#/components/messages/ExamScheduled'
+    subscribe:
+      operationId: consumeExamScheduled
+      summary: notification-service and report-service consume exam.scheduled
+      message:
+        $ref: '#/components/messages/ExamScheduled'
+  attempt.submitted:
+    description: |
+      Published by exam-taking-service when a student submits or is auto-submitted at the deadline
+      (routing key `attempt.submitted`). Consumed by auto-grading-service.
+    publish:
+      operationId: publishAttemptSubmitted
+      summary: exam-taking-service publishes attempt.submitted
+      message:
+        $ref: '#/components/messages/AttemptSubmitted'
+    subscribe:
+      operationId: consumeAttemptSubmitted
+      summary: auto-grading-service consumes attempt.submitted
+      message:
+        $ref: '#/components/messages/AttemptSubmitted'
+  attempt.graded:
+    description: |
+      Published by auto-grading-service after grading an attempt (routing key `attempt.graded`).
+      Consumed by notification-service (e-mail the student) and report-service (result projection).
+    publish:
+      operationId: publishAttemptGraded
+      summary: auto-grading-service publishes attempt.graded
+      message:
+        $ref: '#/components/messages/AttemptGraded'
+    subscribe:
+      operationId: consumeAttemptGraded
+      summary: notification-service and report-service consume attempt.graded
+      message:
+        $ref: '#/components/messages/AttemptGraded'
+components:
+  messages:
+    ExamScheduled:
+      name: exam.scheduled
+      title: Exam scheduled
+      contentType: application/json
+      schema:
+        $ref: '#/components/schemas/ExamScheduledEnvelope'
+    AttemptSubmitted:
+      name: attempt.submitted
+      title: Attempt submitted
+      contentType: application/json
+      schema:
+        $ref: '#/components/schemas/AttemptSubmittedEnvelope'
+    AttemptGraded:
+      name: attempt.graded
+      title: Attempt graded
+      contentType: application/json
+      schema:
+        $ref: '#/components/schemas/AttemptGradedEnvelope'
+  schemas:
+    ExamScheduledEnvelope:
+      type: object
+      required: [eventId, type, version, occurredAt, data]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [exam.scheduled]
+        version:
+          type: integer
+          enum: [1]
+        occurredAt:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/ExamScheduledPayload'
+    ExamScheduledPayload:
+      type: object
+      required: [examId, title, durationMinutes, passPercentage, windowStart, windowEnd, questionCount]
+      properties:
+        examId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        durationMinutes:
+          type: integer
+        passPercentage:
+          type: number
+        windowStart:
+          type: [string, 'null']
+          format: date-time
+        windowEnd:
+          type: string
+          format: date-time
+        questionCount:
+          type: integer
+    AttemptSubmittedEnvelope:
+      type: object
+      required: [eventId, type, version, occurredAt, data]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [attempt.submitted]
+        version:
+          type: integer
+          enum: [1]
+        occurredAt:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/AttemptSubmittedPayload'
+    AttemptSubmittedPayload:
+      type: object
+      required: [attemptId, examId, examVersion, studentId, studentName, submittedAt, autoSubmitted, answers]
+      properties:
+        attemptId:
+          type: string
+          format: uuid
+        examId:
+          type: string
+          format: uuid
+        examVersion:
+          type: integer
+        studentId:
+          type: string
+          format: uuid
+        studentName:
+          type: string
+        submittedAt:
+          type: string
+          format: date-time
+        autoSubmitted:
+          type: boolean
+        answers:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnswerSnapshot'
+    AnswerSnapshot:
+      type: object
+      required: [questionId, response, savedSeq]
+      properties:
+        questionId:
+          type: string
+          format: uuid
+        response:
+          oneOf:
+            - type: string
+            - type: number
+            - type: boolean
+            - type: array
+              items:
+                type: string
+            - type: 'null'
+        savedSeq:
+          type: integer
+    AttemptGradedEnvelope:
+      type: object
+      required: [eventId, type, version, occurredAt, data]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [attempt.graded]
+        version:
+          type: integer
+          enum: [1]
+        occurredAt:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/AttemptGradedPayload'
+    AttemptGradedPayload:
+      type: object
+      required: [attemptId, examId, studentId, studentName, score, maxScore, percentage, passed, submittedAt, gradedAt, perQuestion]
+      properties:
+        attemptId:
+          type: string
+          format: uuid
+        examId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+        studentName:
+          type: string
+        score:
+          type: number
+        maxScore:
+          type: number
+        percentage:
+          type: number
+        passed:
+          type: boolean
+        submittedAt:
+          type: string
+          format: date-time
+        gradedAt:
+          type: string
+          format: date-time
+        perQuestion:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuestionResultSnapshot'
+    QuestionResultSnapshot:
+      type: object
+      required: [questionId, awarded, max, correct]
+      properties:
+        questionId:
+          type: string
+          format: uuid
+        awarded:
+          type: number
+        max:
+          type: number
+        correct:
+          type: boolean

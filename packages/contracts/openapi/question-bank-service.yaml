@@ -1,0 +1,299 @@
+
+openapi: 3.1.0
+info:
+  title: Question Bank Service
+  version: 0.1.0
+  description: |
+    Owns questions, options and answer keys. All endpoints are INSTRUCTOR-only.
+    Student-facing exam content is served by exam-taking-service from an exam snapshot that never contains answer keys.
+    Updating a question increments its version; exam snapshots keep the versioned copy used for grading.
+servers:
+  - url: /
+tags:
+  - name: questions
+  - name: internal
+    description: Service-to-service endpoints used by exam-scheduler-service. Not routed through the public gateway.
+paths:
+  /api/questions:
+    get:
+      operationId: listQuestions
+      tags: [questions]
+      summary: List questions with optional filters
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: type
+          in: query
+          schema:
+            $ref: '#/components/schemas/QuestionType'
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: tag
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Questions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Question'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: createQuestion
+      tags: [questions]
+      summary: Create a question
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuestionInput'
+      responses:
+        '201':
+          description: Created question
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Question'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/questions/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getQuestion
+      tags: [questions]
+      summary: Get one question (includes answer key; instructor only)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Question
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Question'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      operationId: updateQuestion
+      tags: [questions]
+      summary: Update a question (increments version when content or key changes)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuestionInput'
+      responses:
+        '200':
+          description: Updated question
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Question'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      operationId: deleteQuestion
+      tags: [questions]
+      summary: Delete a question from the bank (already-published exam snapshots keep their frozen copy)
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /internal/questions/batch:
+    post:
+      operationId: getQuestionBatch
+      tags: [internal]
+      summary: Fetch questions (with answer keys) by id for exam-scheduler-service
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '200':
+          description: Matching questions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Question'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    BadRequest:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Missing or invalid access token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Role is not allowed to perform this operation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [statusCode, message, error]
+      properties:
+        statusCode:
+          type: integer
+        message:
+          type: string
+        error:
+          type: string
+    QuestionType:
+      type: string
+      enum: [MCQ_SINGLE, MCQ_MULTI, TRUE_FALSE, NUMERIC]
+    QuestionOptionInput:
+      type: object
+      required: [text, isCorrect]
+      properties:
+        text:
+          type: string
+        isCorrect:
+          type: boolean
+    QuestionOption:
+      type: object
+      required: [id, text, isCorrect, order]
+      properties:
+        id:
+          type: string
+          format: uuid
+        text:
+          type: string
+        isCorrect:
+          type: boolean
+        order:
+          type: integer
+    QuestionInput:
+      type: object
+      required: [type, body, marks]
+      properties:
+        type:
+          $ref: '#/components/schemas/QuestionType'
+        body:
+          type: string
+        marks:
+          type: number
+          minimum: 0.5
+        tolerance:
+          type: [number, 'null']
+          description: Allowed absolute error for NUMERIC questions (default 0)
+        numericAnswer:
+          type: [number, 'null']
+          description: Correct value for NUMERIC questions
+        options:
+          type: array
+          description: Required for MCQ_SINGLE, MCQ_MULTI and TRUE_FALSE
+          items:
+            $ref: '#/components/schemas/QuestionOptionInput'
+        tags:
+          type: array
+          items:
+            type: string
+    Question:
+      type: object
+      required: [id, type, body, marks, tolerance, numericAnswer, options, tags, version, createdById, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          $ref: '#/components/schemas/QuestionType'
+        body:
+          type: string
+        marks:
+          type: number
+        tolerance:
+          type: [number, 'null']
+        numericAnswer:
+          type: [number, 'null']
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuestionOption'
+        tags:
+          type: array
+          items:
+            type: string
+        version:
+          type: integer
+        createdById:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time

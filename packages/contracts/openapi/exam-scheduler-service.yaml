@@ -1,0 +1,457 @@
+
+openapi: 3.1.0
+info:
+  title: Exam Scheduler Service
+  version: 0.1.0
+  description: |
+    Owns exams, exam-question snapshots and the publish lifecycle.
+    Publishing an exam freezes a versioned snapshot (including answer keys for the grading service) and emits `exam.scheduled`.
+    Student-facing calls return the exam metadata only; the exam paper is served by exam-taking-service on attempt start.
+servers:
+  - url: /
+tags:
+  - name: exams
+  - name: internal
+paths:
+  /api/exams:
+    get:
+      operationId: listExams
+      tags: [exams]
+      summary: List exams visible to the caller (instructors see all exams, students see published exams)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/ExamStatus'
+      responses:
+        '200':
+          description: Exams
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Exam'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      operationId: createExam
+      tags: [exams]
+      summary: Create a draft exam
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExamInput'
+      responses:
+        '201':
+          description: Draft exam created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Exam'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/exams/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getExam
+      tags: [exams]
+      summary: Get exam metadata
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Exam
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Exam'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: updateExam
+      tags: [exams]
+      summary: Update a DRAFT exam
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExamUpdateInput'
+      responses:
+        '200':
+          description: Updated exam
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Exam'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Exam is not in DRAFT status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/exams/{id}/publish:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: publishExam
+      tags: [exams]
+      summary: Publish an exam (DRAFT -> PUBLISHED) and emit exam.scheduled
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Published exam
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Exam'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Exam has no questions, its window has ended, or it is already published/closed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/exams/{id}/close:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: closeExam
+      tags: [exams]
+      summary: Close a published exam (PUBLISHED -> CLOSED); no new attempts can start
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Closed exam
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Exam'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Exam is not published
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /internal/exams/{examId}/current-snapshot:
+    parameters:
+      - name: examId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getCurrentExamSnapshot
+      tags: [internal]
+      summary: Current answer-key snapshot for exam-taking-service when a student starts an attempt (not routed through the gateway)
+      security: []
+      responses:
+        '200':
+          description: Snapshot of the current published exam version
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamSnapshot'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /internal/exams/{examId}/versions/{version}/snapshot:
+    parameters:
+      - name: examId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: integer
+    get:
+      operationId: getExamSnapshot
+      tags: [internal]
+      summary: Versioned answer-key snapshot for the grading service (not routed through the gateway)
+      security: []
+      responses:
+        '200':
+          description: Snapshot including answer keys
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamSnapshot'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    BadRequest:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Missing or invalid access token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Role is not allowed to perform this operation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [statusCode, message, error]
+      properties:
+        statusCode:
+          type: integer
+        message:
+          type: string
+        error:
+          type: string
+    ExamStatus:
+      type: string
+      enum: [DRAFT, PUBLISHED, CLOSED]
+    ExamQuestionInput:
+      type: object
+      required: [questionId, marks, order]
+      properties:
+        questionId:
+          type: string
+          format: uuid
+        marks:
+          type: number
+          minimum: 0.5
+        order:
+          type: integer
+          minimum: 0
+    ExamInput:
+      type: object
+      required: [title, durationMinutes, passPercentage, windowEnd, questions]
+      properties:
+        title:
+          type: string
+        description:
+          type: [string, 'null']
+        durationMinutes:
+          type: integer
+          minimum: 1
+        passPercentage:
+          type: number
+          minimum: 0
+          maximum: 100
+        windowStart:
+          type: [string, 'null']
+          format: date-time
+        windowEnd:
+          type: string
+          format: date-time
+        questions:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ExamQuestionInput'
+    ExamUpdateInput:
+      type: object
+      properties:
+        title:
+          type: string
+        description:
+          type: [string, 'null']
+        durationMinutes:
+          type: integer
+          minimum: 1
+        passPercentage:
+          type: number
+          minimum: 0
+          maximum: 100
+        windowStart:
+          type: [string, 'null']
+          format: date-time
+        windowEnd:
+          type: string
+          format: date-time
+        questions:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ExamQuestionInput'
+    ExamQuestion:
+      type: object
+      required: [questionId, marks, order]
+      properties:
+        questionId:
+          type: string
+          format: uuid
+        marks:
+          type: number
+        order:
+          type: integer
+    Exam:
+      type: object
+      required: [id, title, durationMinutes, passPercentage, windowEnd, status, version, createdById, createdAt, updatedAt, questions]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: [string, 'null']
+        durationMinutes:
+          type: integer
+        passPercentage:
+          type: number
+        windowStart:
+          type: [string, 'null']
+          format: date-time
+        windowEnd:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/ExamStatus'
+        version:
+          type: integer
+        createdById:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExamQuestion'
+    SnapshotOption:
+      type: object
+      required: [id, text, isCorrect]
+      properties:
+        id:
+          type: string
+          format: uuid
+        text:
+          type: string
+        isCorrect:
+          type: boolean
+    SnapshotQuestion:
+      type: object
+      required: [questionId, questionVersion, type, body, marks, tolerance, options, numericAnswer]
+      properties:
+        questionId:
+          type: string
+          format: uuid
+        questionVersion:
+          type: integer
+        type:
+          type: string
+          enum: [MCQ_SINGLE, MCQ_MULTI, TRUE_FALSE, NUMERIC]
+        body:
+          type: string
+        marks:
+          type: number
+        tolerance:
+          type: [number, 'null']
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/SnapshotOption'
+        numericAnswer:
+          type: [number, 'null']
+    ExamSnapshot:
+      type: object
+      required: [examId, examVersion, title, durationMinutes, passPercentage, windowStart, windowEnd, status, questions]
+      properties:
+        examId:
+          type: string
+          format: uuid
+        examVersion:
+          type: integer
+        title:
+          type: string
+        durationMinutes:
+          type: integer
+        passPercentage:
+          type: number
+        windowStart:
+          type: [string, 'null']
+          format: date-time
+        windowEnd:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [PUBLISHED, CLOSED]
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/SnapshotQuestion'

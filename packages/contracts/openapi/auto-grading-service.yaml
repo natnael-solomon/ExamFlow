@@ -1,0 +1,152 @@
+
+openapi: 3.1.0
+info:
+  title: Auto-Grading Service
+  version: 0.1.0
+  description: |
+    Consumes `attempt.submitted`, fetches the versioned snapshot from exam-scheduler-service,
+    grades objective questions deterministically (MCQ single, MCQ multi with partial credit,
+    true/false, numeric with tolerance) and emits `attempt.graded`.
+servers:
+  - url: /
+tags:
+  - name: results
+paths:
+  /api/results/{attemptId}:
+    parameters:
+      - name: attemptId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getResult
+      tags: [results]
+      summary: Get the graded result for an attempt (owning student or instructor)
+      description: Returns 404 while grading has not completed yet; the SPA polls this endpoint briefly. Per-question items include the correct answer, which is only available after grading.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Graded result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Not found or not graded yet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/results:
+    get:
+      operationId: listResults
+      tags: [results]
+      summary: List graded results for an exam (instructor only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: examId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Results
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Result'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    Unauthorized:
+      description: Missing or invalid access token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Role is not allowed to perform this operation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [statusCode, message, error]
+      properties:
+        statusCode:
+          type: integer
+        message:
+          type: string
+        error:
+          type: string
+    QuestionResult:
+      type: object
+      required: [questionId, awarded, max, correct, correctAnswer]
+      properties:
+        questionId:
+          type: string
+          format: uuid
+        awarded:
+          type: number
+        max:
+          type: number
+        correct:
+          type: boolean
+        correctAnswer:
+          type: string
+          description: Human-readable correct answer (shown to the student after grading)
+    Result:
+      type: object
+      required: [attemptId, examId, studentId, studentName, score, maxScore, percentage, passed, submittedAt, gradedAt, perQuestion]
+      properties:
+        attemptId:
+          type: string
+          format: uuid
+        examId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+        studentName:
+          type: string
+        score:
+          type: number
+        maxScore:
+          type: number
+        percentage:
+          type: number
+        passed:
+          type: boolean
+        submittedAt:
+          type: string
+          format: date-time
+        gradedAt:
+          type: string
+          format: date-time
+        perQuestion:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuestionResult'

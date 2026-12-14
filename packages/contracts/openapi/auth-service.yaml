@@ -1,0 +1,292 @@
+
+openapi: 3.1.0
+info:
+  title: Auth Service
+  version: 0.1.0
+  description: |
+    Owns users, sessions, accounts and roles. Implemented with Better Auth inside this service only.
+    Sign-up always creates a STUDENT account; instructor accounts are seeded (synthetic data).
+    Other services verify bearer JWTs locally against the JWKS endpoint and never call this service per request.
+servers:
+  - url: /
+tags:
+  - name: auth
+    description: Better Auth endpoints (basePath /api/auth)
+  - name: users
+  - name: internal
+    description: Service-to-service directory endpoints. Not routed through the public gateway.
+paths:
+  /api/auth/sign-up/email:
+    post:
+      operationId: signUpEmail
+      tags: [auth]
+      summary: Register a student account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+      responses:
+        '200':
+          description: Account created and signed in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/BadRequest'
+  /api/auth/sign-in/email:
+    post:
+      operationId: signInEmail
+      tags: [auth]
+      summary: Sign in with e-mail and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/auth/get-session:
+    get:
+      operationId: getSession
+      tags: [auth]
+      summary: Return the current session
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current session
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  expiresAt:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/auth/sign-out:
+    post:
+      operationId: signOut
+      tags: [auth]
+      summary: Revoke the current session
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Signed out
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+  /api/auth/jwks:
+    get:
+      operationId: getJwks
+      tags: [auth]
+      summary: JSON Web Key Set used by all services to verify access tokens
+      security: []
+      responses:
+        '200':
+          description: JWKS document
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Jwks'
+  /api/auth/token:
+    get:
+      operationId: getAccessToken
+      tags: [auth]
+      summary: Issue a signed JWT access token for the current session (Better Auth jwt plugin)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Access token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/users/me:
+    get:
+      operationId: getMe
+      tags: [users]
+      summary: Current user profile
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/users/students:
+    get:
+      operationId: listStudentDirectory
+      tags: [internal]
+      summary: List active student accounts for notification-service
+      security: []
+      responses:
+        '200':
+          description: Student directory entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DirectoryUser'
+  /internal/users/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getDirectoryUser
+      tags: [internal]
+      summary: Look up one account (e-mail recipient) for notification-service
+      security: []
+      responses:
+        '200':
+          description: Directory entry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectoryUser'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    BadRequest:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Missing or invalid credentials or token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [statusCode, message, error]
+      properties:
+        statusCode:
+          type: integer
+        message:
+          type: string
+        error:
+          type: string
+    Role:
+      type: string
+      enum: [instructor, student]
+    User:
+      type: object
+      required: [id, name, email, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/Role'
+        createdAt:
+          type: string
+          format: date-time
+    AuthSession:
+      type: object
+      required: [user, token]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        token:
+          type: string
+          description: Better Auth session token (sent as a session cookie by the SPA). Call `GET /api/auth/token` with that cookie to obtain the signed JWT access token used as a bearer token.
+    DirectoryUser:
+      type: object
+      required: [id, name, email, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/Role'
+    Jwks:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            additionalProperties: true

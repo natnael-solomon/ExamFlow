@@ -1,0 +1,201 @@
+
+name: p12-exam-platform
+
+x-service-env: &service-env
+  NODE_ENV: production
+  PORT: "3000"
+  AUTH_JWKS_URL: http://auth-service:3000/api/auth/jwks
+  AUTH_ISSUER: http://localhost:8080
+
+x-node-healthcheck: &node-healthcheck
+  test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+  interval: 10s
+  timeout: 5s
+  retries: 12
+  start_period: 10s
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-exam}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-exam_local_password}
+      POSTGRES_DB: ${POSTGRES_DB:-exam}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-exam} -d ${POSTGRES_DB:-exam}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-exam}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-exam_local_password}
+    ports:
+      - "${RABBITMQ_AMQP_PORT:-5672}:5672"
+      - "${RABBITMQ_UI_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    profiles: ["pdf"]
+    command:
+      - "gotenberg"
+      - "--chromium-disable-javascript=true"
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: apps/auth-service/Dockerfile
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql://${POSTGRES_USER:-exam}:${POSTGRES_PASSWORD:-exam_local_password}@postgres:5432/exam_auth?schema=public
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-replace-with-openssl-rand-base64-32}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:8080}
+      TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-http://localhost:8080,http://localhost:5173}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck: *node-healthcheck
+
+  question-bank-service:
+    build:
+      context: .
+      dockerfile: apps/question-bank-service/Dockerfile
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql://${POSTGRES_USER:-exam}:${POSTGRES_PASSWORD:-exam_local_password}@postgres:5432/exam_question_bank?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck: *node-healthcheck
+
+  exam-scheduler-service:
+    build:
+      context: .
+      dockerfile: apps/exam-scheduler-service/Dockerfile
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql://${POSTGRES_USER:-exam}:${POSTGRES_PASSWORD:-exam_local_password}@postgres:5432/exam_exam_scheduler?schema=public
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-exam}:${RABBITMQ_DEFAULT_PASS:-exam_local_password}@rabbitmq:5672
+      QUESTION_BANK_URL: http://question-bank-service:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck: *node-healthcheck
+
+  exam-taking-service:
+    build:
+      context: .
+      dockerfile: apps/exam-taking-service/Dockerfile
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql://${POSTGRES_USER:-exam}:${POSTGRES_PASSWORD:-exam_local_password}@postgres:5432/exam_exam_taking?schema=public
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-exam}:${RABBITMQ_DEFAULT_PASS:-exam_local_password}@rabbitmq:5672
+      EXAM_SCHEDULER_URL: http://exam-scheduler-service:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck: *node-healthcheck
+
+  auto-grading-service:
+    build:
+      context: .
+      dockerfile: apps/auto-grading-service/Dockerfile
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql://${POSTGRES_USER:-exam}:${POSTGRES_PASSWORD:-exam_local_password}@postgres:5432/exam_auto_grading?schema=public
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-exam}:${RABBITMQ_DEFAULT_PASS:-exam_local_password}@rabbitmq:5672
+      EXAM_SCHEDULER_URL: http://exam-scheduler-service:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck: *node-healthcheck
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: apps/notification-service/Dockerfile
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql://${POSTGRES_USER:-exam}:${POSTGRES_PASSWORD:-exam_local_password}@postgres:5432/exam_notification?schema=public
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-exam}:${RABBITMQ_DEFAULT_PASS:-exam_local_password}@rabbitmq:5672
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      MAIL_FROM: no-reply@exam.local
+      AUTH_SERVICE_URL: http://auth-service:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    healthcheck: *node-healthcheck
+
+  report-service:
+    build:
+      context: .
+      dockerfile: apps/report-service/Dockerfile
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql://${POSTGRES_USER:-exam}:${POSTGRES_PASSWORD:-exam_local_password}@postgres:5432/exam_report?schema=public
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-exam}:${RABBITMQ_DEFAULT_PASS:-exam_local_password}@rabbitmq:5672
+      GOTENBERG_URL: http://gotenberg:3000
+      REPORT_PDF_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck: *node-healthcheck
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - "${GATEWAY_PORT:-8080}:80"
+    depends_on:
+      auth-service:
+        condition: service_started
+      question-bank-service:
+        condition: service_started
+      exam-scheduler-service:
+        condition: service_started
+      exam-taking-service:
+        condition: service_started
+      auto-grading-service:
+        condition: service_started
+      notification-service:
+        condition: service_started
+      report-service:
+        condition: service_started
+
+volumes:
+  pgdata:
+  rabbitmq_data:

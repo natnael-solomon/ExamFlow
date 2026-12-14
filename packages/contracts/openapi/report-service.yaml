@@ -1,0 +1,274 @@
+
+openapi: 3.1.0
+info:
+  title: Report Service
+  version: 0.1.0
+  description: |
+    Builds results and question-analysis reports from its own read-model projections fed by
+    `exam.scheduled` and `attempt.graded`. All endpoints are INSTRUCTOR-only.
+    XLSX export uses exceljs (sheets: Results, Question analysis). PDF export uses Gotenberg when enabled.
+servers:
+  - url: /
+tags:
+  - name: reports
+paths:
+  /api/reports/exams/{examId}/summary:
+    parameters:
+      - $ref: '#/components/parameters/ExamId'
+    get:
+      operationId: getExamSummary
+      tags: [reports]
+      summary: Summary statistics for one exam (computed from graded results in the projection)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Exam summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/reports/exams/{examId}/students:
+    parameters:
+      - $ref: '#/components/parameters/ExamId'
+    get:
+      operationId: listStudentResults
+      tags: [reports]
+      summary: Per-student result rows with filters
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pass, fail]
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Student result rows
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StudentResultRow'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/reports/exams/{examId}/questions:
+    parameters:
+      - $ref: '#/components/parameters/ExamId'
+    get:
+      operationId: listQuestionAnalysis
+      tags: [reports]
+      summary: Per-question analysis (correct rate / difficulty index, average marks)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Question analysis rows, in exam order
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/QuestionAnalysisRow'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/reports/exams/{examId}/export:
+    parameters:
+      - $ref: '#/components/parameters/ExamId'
+    get:
+      operationId: exportReport
+      tags: [reports]
+      summary: Export the filtered report as XLSX (or PDF when enabled)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [xlsx, pdf]
+            default: xlsx
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pass, fail]
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Report file
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          description: PDF export requested but REPORT_PDF_ENABLED=false
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    ExamId:
+      name: examId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    From:
+      name: from
+      in: query
+      schema:
+        type: string
+        format: date-time
+    To:
+      name: to
+      in: query
+      schema:
+        type: string
+        format: date-time
+  responses:
+    Unauthorized:
+      description: Missing or invalid access token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Role is not allowed to perform this operation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [statusCode, message, error]
+      properties:
+        statusCode:
+          type: integer
+        message:
+          type: string
+        error:
+          type: string
+    ExamSummary:
+      type: object
+      description: Counts are over graded attempts in the report projection (the event-fed read model only knows attempts once `attempt.graded` arrives).
+      required: [examId, title, graded, passed, failed, averagePercentage, passRate, highestPercentage, lowestPercentage]
+      properties:
+        examId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        graded:
+          type: integer
+        passed:
+          type: integer
+        failed:
+          type: integer
+        averagePercentage:
+          type: [number, 'null']
+        passRate:
+          type: [number, 'null']
+          description: Passed divided by graded, as a percentage
+        highestPercentage:
+          type: [number, 'null']
+        lowestPercentage:
+          type: [number, 'null']
+    StudentResultRow:
+      type: object
+      required: [attemptId, studentId, studentName, score, maxScore, percentage, passed, submittedAt, gradedAt]
+      properties:
+        attemptId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+        studentName:
+          type: string
+        score:
+          type: number
+        maxScore:
+          type: number
+        percentage:
+          type: number
+        passed:
+          type: boolean
+        submittedAt:
+          type: string
+          format: date-time
+        gradedAt:
+          type: string
+          format: date-time
+    QuestionAnalysisRow:
+      type: object
+      required: [questionId, order, attempts, correct, correctRate, averageAwarded, averageMax]
+      properties:
+        questionId:
+          type: string
+          format: uuid
+        order:
+          type: integer
+        attempts:
+          type: integer
+        correct:
+          type: integer
+        correctRate:
+          type: number
+          description: Difficulty index p = correct / attempts (0..1)
+        averageAwarded:
+          type: number
+        averageMax:
+          type: number
