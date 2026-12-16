@@ -1,0 +1,53 @@
+generator client {
+  provider = "prisma-client-js"
+  // Per-service generated client. The default node_modules output is shared by pnpm,
+  // so each service keeps its own client at apps/<service>/generated/prisma.
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+}
+
+model Attempt {
+  id                     String          @id @default(uuid())
+  examId                 String
+  examVersion            Int
+  studentId              String
+  studentName            String
+  // Exam paper snapshot served to the student: never contains answer keys.
+  paper                  Json
+  startedAt              DateTime        @default(now())
+  deadlineAt             DateTime
+  submittedAt            DateTime?
+  autoSubmitted          Boolean         @default(false)
+  status                 AttemptStatus   @default(IN_PROGRESS)
+  submissionEventId      String?
+  submissionPublishedAt  DateTime?
+  createdAt              DateTime        @default(now())
+  answers                AttemptAnswer[]
+
+  @@unique([examId, studentId])
+  @@index([studentId])
+  @@index([status, deadlineAt])
+  @@map("attempt")
+}
+
+model AttemptAnswer {
+  id         String   @id @default(uuid())
+  attemptId  String
+  attempt    Attempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  questionId String
+  response   Json
+  savedSeq   Int
+  savedAt    DateTime @default(now())
+
+  @@unique([attemptId, questionId])
+  @@map("attempt_answer")
+}
