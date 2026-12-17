@@ -1,0 +1,55 @@
+generator client {
+  provider = "prisma-client-js"
+  // Per-service generated client. The default node_modules output is shared by pnpm,
+  // so each service keeps its own client at apps/<service>/generated/prisma.
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ExamStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+}
+
+model Exam {
+  id               String         @id @default(uuid())
+  title            String
+  description      String?
+  durationMinutes  Int
+  passPercentage   Float
+  windowStart      DateTime?
+  windowEnd        DateTime
+  status           ExamStatus     @default(DRAFT)
+  version          Int            @default(1)
+  createdById      String
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  publishedAt      DateTime?
+  publishedEventId String?
+  publishedEventAt DateTime?
+  questions        ExamQuestion[]
+
+  @@index([createdById])
+  @@index([status])
+  @@map("exam")
+}
+
+model ExamQuestion {
+  id         String   @id @default(uuid())
+  examId     String
+  exam       Exam     @relation(fields: [examId], references: [id], onDelete: Cascade)
+  questionId String
+  marks      Float
+  order      Int
+  // Frozen question content + answer key at draft save / publish time (never edited afterwards).
+  snapshot   Json
+
+  @@unique([examId, questionId])
+  @@unique([examId, order])
+  @@map("exam_question")
+}
