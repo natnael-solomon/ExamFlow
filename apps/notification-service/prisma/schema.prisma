@@ -1,0 +1,42 @@
+generator client {
+  provider = "prisma-client-js"
+  // Per-service generated client. The default node_modules output is shared by pnpm,
+  // so each service keeps its own client at apps/<service>/generated/prisma.
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum NotificationStatus {
+  SENT
+  FAILED
+}
+
+/// One row per (event, recipient). Serves both as the in-app inbox (readAt) and the delivery log.
+model NotificationLog {
+  id             String             @id @default(uuid())
+  eventId        String
+  userId         String
+  recipientEmail String
+  eventType      String
+  subject        String
+  body           String
+  status         NotificationStatus @default(SENT)
+  error          String?
+  readAt         DateTime?
+  createdAt      DateTime           @default(now())
+
+  @@unique([eventId, userId])
+  @@index([userId])
+  @@map("notification_log")
+}
+
+model ProcessedEvent {
+  eventId     String   @id
+  processedAt DateTime @default(now())
+
+  @@map("processed_event")
+}

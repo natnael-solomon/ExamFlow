@@ -1,0 +1,52 @@
+generator client {
+  provider = "prisma-client-js"
+  // Per-service generated client. The default node_modules output is shared by pnpm,
+  // so each service keeps its own client at apps/<service>/generated/prisma.
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Read model fed by `exam.scheduled`.
+model ExamProjection {
+  examId          String    @id
+  title           String
+  durationMinutes Int
+  passPercentage  Float
+  windowStart     DateTime?
+  windowEnd       DateTime
+  questionCount   Int
+  publishedAt     DateTime
+  updatedAt       DateTime  @updatedAt
+
+  @@map("exam_projection")
+}
+
+/// Read model fed by `attempt.graded`.
+model ResultProjection {
+  attemptId   String   @id
+  examId      String
+  studentId   String
+  studentName String
+  score       Float
+  maxScore    Float
+  percentage  Float
+  passed      Boolean
+  submittedAt DateTime
+  gradedAt    DateTime
+  perQuestion Json
+  updatedAt   DateTime @updatedAt
+
+  @@index([examId])
+  @@map("report_result_projection")
+}
+
+model ProcessedEvent {
+  eventId     String   @id
+  processedAt DateTime @default(now())
+
+  @@map("processed_event")
+}
