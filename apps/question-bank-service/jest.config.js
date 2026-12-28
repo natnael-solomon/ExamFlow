@@ -8,8 +8,8 @@ module.exports = {
     '^.+\\.(t|j)s$': ['ts-jest', { tsconfig: '<rootDir>/../tsconfig.json' }],
   },
   moduleNameMapper: {
-    '^@exam/contracts$': path.join(__dirname, '../../../packages/contracts/dist/index.js'),
-    '^@exam/service-kit$': path.join(__dirname, '../../../packages/service-kit/dist/index.js'),
+    '^@exam/contracts$': path.join(__dirname, '../../packages/contracts/dist/index.js'),
+    '^@exam/service-kit$': path.join(__dirname, '../../packages/service-kit/dist/index.js'),
   },
   testEnvironment: 'node',
 };
